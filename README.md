@@ -7,7 +7,7 @@ close at their configured TP or SL. The box stays at the chart's bottom left on
 every timeframe. It refreshes every second by default, even without chart ticks.
 It never places orders or changes stops.
 
-[![Download Popit for MT5](https://img.shields.io/badge/Download_Popit_for_MT5-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/nrmnqdds/candlestix/releases/latest/download/Popit.ex5)
+[![Download Popit for MT5](https://img.shields.io/badge/Download_Popit_for_MT5-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/nrmnqdds/popit/releases/latest/download/Popit.ex5)
 
 ## Screenshot
 
