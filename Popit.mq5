@@ -4,9 +4,11 @@
 #property version POPIT_VERSION_MAJOR "." POPIT_VERSION_MINOR
 #property description "Popit v1.0.0" // x-release-please-version
 #property description "Account-currency TP/SL estimates for open positions."
+#ifndef POPIT_PANEL_TEST
 #property indicator_chart_window
 #property indicator_plots 0
 #property indicator_buffers 0
+#endif
 
 #include "PopitCore.mqh"
 
@@ -34,12 +36,112 @@ struct FxPair
    string quote;
 };
 FxPair g_fx[];
-string g_prefix;
+string g_prefix="";
+string g_owned_objects[];
 int g_digits=2;
 bool g_collapsed=false;
 const int PANEL_WIDTH=340;
 const int PANEL_HEIGHT=224;
 int g_panel_height=PANEL_HEIGHT;
+
+string StateObjectName()
+{
+   // Keep persistence outside the namespace deleted when hiding the panel.
+   return "PopitState_"+g_prefix;
+}
+
+bool ValidPanelPrefix()
+{
+   const int length=StringLen(g_prefix);
+   if(length<8 || StringFind(g_prefix,"Popit_")!=0 || StringSubstr(g_prefix,length-1)!="_") return false;
+   for(int i=6;i<length-1;i++)
+   {
+      const ushort ch=StringGetCharacter(g_prefix,i);
+      if(ch<'0' || ch>'9') return false;
+   }
+   return true;
+}
+
+bool OwnsObject(const string name)
+{
+   if(!ValidPanelPrefix()) return false;
+   if(name!=StateObjectName() && StringFind(name,g_prefix)!=0) return false;
+   for(int i=0;i<ArraySize(g_owned_objects);i++)
+      if(g_owned_objects[i]==name) return true;
+   return false;
+}
+
+void DeleteOwnedObject(const string name)
+{
+   if(OwnsObject(name)) ObjectDelete(0,name);
+}
+
+void DeletePanelObjects()
+{
+   if(!ValidPanelPrefix())
+   {
+      Print("Popit: refused cleanup because the instance prefix is invalid.");
+      return;
+   }
+   for(int i=ArraySize(g_owned_objects)-1;i>=0;i--)
+   {
+      const string name=g_owned_objects[i];
+      if(name!=StateObjectName()) DeleteOwnedObject(name);
+   }
+}
+
+// Match a saved chart-change state to this instance's inputs. Chart objects
+// survive indicator reloads; ordinary indicator globals do not.
+string PanelSettings()
+{
+   return StringFormat("%d|%d|%I64d|%d|%d|%d|%u|%u|%u|%u",
+                       (int)InpScope,(int)InpFilterMagic,InpMagicNumber,
+                       InpLeft,InpBottom,InpRefreshSeconds,
+                       (uint)InpBackground,(uint)InpText,(uint)InpPositive,(uint)InpNegative);
+}
+
+bool RestorePanelState()
+{
+   g_prefix="";
+   const string settings=PanelSettings();
+   const int total=ObjectsTotal(0,0,OBJ_LABEL);
+   for(int i=0;i<total;i++)
+   {
+      const string name=ObjectName(0,i,0,OBJ_LABEL);
+      if(StringFind(name,"PopitState_Popit_")!=0) continue;
+      if(ObjectGetString(0,name,OBJPROP_TOOLTIP)!="restore:"+settings) continue;
+      g_prefix=StringSubstr(name,StringLen("PopitState_"));
+      if(!ValidPanelPrefix()) { g_prefix=""; continue; }
+      g_collapsed=(ObjectGetString(0,name,OBJPROP_TEXT)=="1");
+      // Adopt only this saved marker, never arbitrary pre-existing drawings.
+      ArrayResize(g_owned_objects,1);
+      g_owned_objects[0]=name;
+      break;
+   }
+   if(StringLen(g_prefix)==0)
+   {
+      int instance=0;
+      do { g_prefix="Popit_"+IntegerToString(instance++)+"_"; }
+      while(NamespaceInUse());
+   }
+   // Reserve the namespace even when this instance starts collapsed.
+   const string state=StateObjectName();
+   if(!EnsureObject(state,OBJ_LABEL)) return false;
+   StyleObject(state);
+   ObjectSetInteger(0,state,OBJPROP_TIMEFRAMES,OBJ_NO_PERIODS);
+   ObjectSetString(0,state,OBJPROP_TEXT,"");
+   ObjectSetString(0,state,OBJPROP_TOOLTIP,"active:"+settings);
+   return true;
+}
+
+bool NamespaceInUse()
+{
+   if(ObjectFind(0,StateObjectName())>=0) return true;
+   const int total=ObjectsTotal(0,-1,-1);
+   for(int i=0;i<total;i++)
+      if(StringFind(ObjectName(0,i,-1,-1),g_prefix)==0) return true;
+   return false;
+}
 
 // Discover by currency metadata, so broker suffixes/prefixes work too.
 void DiscoverFx()
@@ -116,8 +218,19 @@ bool ProfitAt(const string symbol,const bool buy,const double lots,
 
 bool EnsureObject(const string name,const ENUM_OBJECT type)
 {
-   if(ObjectFind(0,name)>=0) return true;
-   if(ObjectCreate(0,name,type,0,0,0)) return true;
+   if(!ValidPanelPrefix() || (name!=StateObjectName() && StringFind(name,g_prefix)!=0)) return false;
+   const bool owned=OwnsObject(name);
+   if(ObjectFind(0,name)>=0) return owned;
+   if(ObjectCreate(0,name,type,0,0,0))
+   {
+      if(!owned)
+      {
+         const int n=ArraySize(g_owned_objects);
+         ArrayResize(g_owned_objects,n+1);
+         g_owned_objects[n]=name;
+      }
+      return true;
+   }
    PrintFormat("Popit: cannot create panel object %s (error %d)",name,GetLastError());
    return false;
 }
@@ -132,11 +245,12 @@ void StyleObject(const string name)
    ObjectSetInteger(0,name,OBJPROP_TIMEFRAMES,OBJ_ALL_PERIODS);
 }
 
-void Text(const string id,const string text,const int top,const color ink,
+bool Text(const string id,const string text,const int top,const color ink,
           const bool right=false,const int size=10)
 {
+   if(!ValidPanelPrefix()) return false;
    const string name=g_prefix+id;
-   if(!EnsureObject(name,OBJ_LABEL)) return;
+   if(!EnsureObject(name,OBJ_LABEL)) return false;
    StyleObject(name);
    ObjectSetInteger(0,name,OBJPROP_ANCHOR,right ? ANCHOR_RIGHT_UPPER : ANCHOR_LEFT_UPPER);
    ObjectSetInteger(0,name,OBJPROP_XDISTANCE,InpLeft+(right ? PANEL_WIDTH-16 : 16));
@@ -145,6 +259,7 @@ void Text(const string id,const string text,const int top,const color ink,
    ObjectSetInteger(0,name,OBJPROP_COLOR,ink);
    ObjectSetString(0,name,OBJPROP_FONT,"Consolas");
    ObjectSetString(0,name,OBJPROP_TEXT,text);
+   return true;
 }
 
 void Row(const string id,const string title,const string value,const int top,const color ink)
@@ -168,6 +283,7 @@ string Percent(const double amount,const double balance)
 
 void DrawToggle()
 {
+   if(!ValidPanelPrefix()) return;
    const string name=g_prefix+"toggle";
    if(!EnsureObject(name,OBJ_BUTTON)) return;
    StyleObject(name);
@@ -188,22 +304,16 @@ void DrawToggle()
 
 void HidePanel()
 {
-   // Keep objects allocated so each instance retains its reserved namespace.
-   // Timer refreshes stop while collapsed; only the reopen button stays visible.
-   const int total=ObjectsTotal(0,0,-1);
-   for(int i=0;i<total;i++)
-   {
-      const string name=ObjectName(0,i,0,-1);
-      if(StringFind(name,g_prefix)==0 && name!=g_prefix+"toggle")
-         ObjectSetInteger(0,name,OBJPROP_TIMEFRAMES,OBJ_NO_PERIODS);
-   }
+   // Remove only objects this instance created before drawing the reopen button.
+   // The separate state object keeps this instance's namespace reserved.
+   DeletePanelObjects();
    DrawToggle();
    ChartRedraw(0);
 }
 
 void RefreshPanel()
 {
-   if(g_collapsed) return;
+   if(g_collapsed || !ValidPanelPrefix()) return;
    const string currency=AccountInfoString(ACCOUNT_CURRENCY);
    g_digits=(int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
    if(g_digits<0 || g_digits>8) g_digits=2;
@@ -267,8 +377,8 @@ void RefreshPanel()
    const color muted=C'144,159,180';
    const color warning=C'255,199,103';
    Text("heading","POPIT",14,InpText,false,12);
-   Text("currency",currency,16,muted,true);
-   ObjectSetInteger(0,g_prefix+"currency",OBJPROP_XDISTANCE,InpLeft+PANEL_WIDTH-54);
+   if(Text("currency",currency,16,muted,true))
+      ObjectSetInteger(0,g_prefix+"currency",OBJPROP_XDISTANCE,InpLeft+PANEL_WIDTH-54);
    string scope=(InpScope==POPIT_ACCOUNT ? "Account" : _Symbol);
    if(InpFilterMagic) scope+=" | Magic "+IntegerToString(InpMagicNumber);
    Text("scope",scope+" | "+IntegerToString(positions)+" open",44,muted);
@@ -284,7 +394,7 @@ void RefreshPanel()
    const bool ratio_ok=PopitRatio(paired,paired_failed,paired_tp,paired_sl,ratio);
    Row("ratio","Risk : reward",ratio_ok ? "1 : "+DoubleToString(ratio,2) : "N/A",188,InpText);
    if(status!="") Text("status",status,220,warning,false,9);
-   else ObjectDelete(0,g_prefix+"status");
+   else DeleteOwnedObject(g_prefix+"status");
    DrawToggle();
    ChartRedraw(0);
 }
@@ -294,21 +404,36 @@ int OnInit()
    if(InpLeft<0 || InpBottom<0 || InpRefreshSeconds<1 || InpRefreshSeconds>60)
       return INIT_PARAMETERS_INCORRECT;
    g_collapsed=false;
-   // Reserve an object namespace for each instance, even on the same chart.
-   int instance=0;
-   do { g_prefix="Popit_"+IntegerToString(instance++)+"_"; }
-   while(ObjectFind(0,g_prefix+"background")>=0);
-   IndicatorSetString(INDICATOR_SHORTNAME,"POPIT");
+   if(!RestorePanelState() || !ValidPanelPrefix())
+   {
+      Print("Popit: initialization refused because the instance prefix is invalid.");
+      return INIT_FAILED;
+   }
+   const long instance=StringToInteger(StringSubstr(g_prefix,6,StringLen(g_prefix)-7))+1;
+   IndicatorSetString(INDICATOR_SHORTNAME,"POPIT #"+IntegerToString(instance));
    DiscoverFx();
    if(!EventSetTimer(InpRefreshSeconds)) return INIT_FAILED;
-   RefreshPanel();
+   if(g_collapsed) HidePanel();
+   else RefreshPanel();
    return INIT_SUCCEEDED;
 }
 
 void OnDeinit(const int reason)
 {
    EventKillTimer();
-   if(g_prefix!="") ObjectsDeleteAll(0,g_prefix);
+   if(ValidPanelPrefix())
+   {
+      const string state=StateObjectName();
+      if(reason==REASON_CHARTCHANGE)
+      {
+         ObjectSetString(0,state,OBJPROP_TEXT,g_collapsed ? "1" : "0");
+         ObjectSetString(0,state,OBJPROP_TOOLTIP,"restore:"+PanelSettings());
+      }
+      DeletePanelObjects();
+      if(reason!=REASON_CHARTCHANGE) DeleteOwnedObject(state);
+   }
+   ArrayResize(g_owned_objects,0);
+   g_prefix="";
    ChartRedraw(0);
 }
 
@@ -316,11 +441,11 @@ void OnTimer() { RefreshPanel(); }
 
 void OnChartEvent(const int id,const long &lparam,const double &dparam,const string &sparam)
 {
-   if(id!=CHARTEVENT_OBJECT_CLICK || sparam!=g_prefix+"toggle") return;
+   if(!ValidPanelPrefix() || id!=CHARTEVENT_OBJECT_CLICK || sparam!=g_prefix+"toggle") return;
    // Recreate the control when switching between the wide POPIT button and
    // the compact hide button. Resizing a live OBJ_BUTTON can leave its text
    // clipped/cached in MT5 even though its click target still works.
-   ObjectDelete(0,g_prefix+"toggle");
+   DeleteOwnedObject(g_prefix+"toggle");
    g_collapsed=!g_collapsed;
    if(g_collapsed) HidePanel();
    else RefreshPanel();
