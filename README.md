@@ -9,13 +9,16 @@ It never places orders or changes stops.
 
 Download **Popit.ex5** from [GitHub Releases](https://github.com/nrmnqdds/popit/releases).
 
+
+[![Download Popit for MT5](https://img.shields.io/badge/Download_Popit_for_MT5-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/nrmnqdds/candlestix/releases/latest/download/Popit.ex5)
+
 ## Screenshot
 
-<!-- Upload your screenshot here, or save it as assets/screenshot.png and uncomment:
-![POPIT panel in MetaTrader 5](assets/screenshot.png)
--->
+> <img width="1742" height="732" alt="sig s + bearish engulfing" src="https://github.com/user-attachments/assets/b58b4304-dffa-4ef6-8654-b8024101559d" />
+> Opened indicator
 
-*Screenshot coming soon.*
+> <img width="1742" height="732" alt="sig s + bearish engulfing collapsed popit" src="https://github.com/user-attachments/assets/2a35cf39-f4f5-4dad-b4d1-dcae6d6eb59d" />
+> Collapsed indicator
 
 ## Install
 
