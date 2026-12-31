@@ -1,0 +1,18 @@
+{
+    "$schema":  "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+    "last-release-sha":  "5bab698ca8d55981d03b73a056ae524f1c0d428d",
+    "packages":  {
+                     ".":  {
+                               "release-type":  "simple",
+                               "include-component-in-tag":  false,
+                               "include-v-in-tag":  true,
+                               "draft":  true,
+                               "extra-files":  [
+                                                   {
+                                                       "type":  "generic",
+                                                       "path":  "Popit.mq5"
+                                                   }
+                                               ]
+                           }
+                 }
+}

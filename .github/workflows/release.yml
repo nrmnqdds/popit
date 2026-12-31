@@ -1,0 +1,139 @@
+name: Release Popit
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing draft tag to retry (leave empty to run release-please)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: popit-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Windows, X64, popit]
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      created: ${{ steps.resolve.outputs.created }}
+      id: ${{ steps.resolve.outputs.id }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Maintain release PR or prepare draft release
+        if: inputs.release_tag == ''
+        id: please
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+      - name: Resolve exact release commit
+        id: resolve
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          RETRY_TAG: ${{ inputs.release_tag }}
+          CREATED: ${{ steps.please.outputs.release_created }}
+          RELEASE_ID: ${{ steps.please.outputs.id }}
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            let release;
+            if (process.env.RETRY_TAG) {
+              if (!/^v\d+\.\d+(?:\.\d+)?$/.test(process.env.RETRY_TAG)) {
+                throw new Error('Expected a version tag such as v1.0.1.');
+              }
+              const releases = await github.paginate(github.rest.repos.listReleases, {owner, repo, per_page: 100});
+              release = releases.find(r => r.tag_name === process.env.RETRY_TAG);
+              if (!release || !release.draft) throw new Error('Retry requires an existing draft release.');
+            } else {
+              if (process.env.CREATED !== 'true') return;
+              const response = await github.rest.repos.getRelease({owner, repo, release_id: Number(process.env.RELEASE_ID)});
+              release = response.data;
+            }
+            if (!release.draft || !/^[a-f0-9]{40}$/.test(release.target_commitish)) {
+              throw new Error('Release must be a draft pinned to an exact source commit.');
+            }
+            core.setOutput('created', 'true');
+            core.setOutput('id', String(release.id));
+            core.setOutput('sha', release.target_commitish);
+            core.setOutput('tag', release.tag_name);
+
+  build-and-publish:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    runs-on: [self-hosted, Windows, X64, popit]
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          persist-credentials: false
+      - name: Verify tag and source version agree
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          $version = (Get-Content -Raw -LiteralPath version.txt).Trim()
+          if ($env:RELEASE_TAG -ne "v$version") { throw 'Release tag and version.txt disagree.' }
+      - name: Locate isolated MetaTrader toolchain
+        id: toolchain
+        run: ./scripts/Resolve-MetaTrader.ps1
+      - name: Compile and verify
+        run: >-
+          ./scripts/Build-Indicator.ps1
+          -MetaEditorPath '${{ steps.toolchain.outputs.metaeditor }}'
+          -IncludeRoot '${{ steps.toolchain.outputs.include_root }}'
+      - name: Retain build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ needs.release.outputs.tag }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Attach verified assets and publish
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          RELEASE_ID: ${{ needs.release.outputs.id }}
+          RELEASE_SHA: ${{ needs.release.outputs.sha }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const {owner, repo} = context.repo;
+            const release_id = Number(process.env.RELEASE_ID);
+            const {data: release} = await github.rest.repos.getRelease({owner, repo, release_id});
+            if (!release.draft || release.target_commitish !== process.env.RELEASE_SHA || release.tag_name !== process.env.RELEASE_TAG) {
+              throw new Error('Draft release changed during compilation.');
+            }
+            const info = JSON.parse(fs.readFileSync('artifacts/build-info.json', 'utf8').replace(/^\uFEFF/, ''));
+            if (info.commit !== process.env.RELEASE_SHA || `v${info.version}` !== process.env.RELEASE_TAG) {
+              throw new Error('Build provenance does not match the draft.');
+            }
+            for (const name of ['Popit.ex5', 'Popit.ex5.sha256', 'build-info.json']) {
+              const data = fs.readFileSync(`artifacts/${name}`);
+              const sha256 = crypto.createHash('sha256').update(data).digest('hex');
+              if (name === 'Popit.ex5' && sha256 !== info.sha256) throw new Error('Binary checksum mismatch.');
+              for (const old of release.assets.filter(a => a.name === name)) {
+                await github.rest.repos.deleteReleaseAsset({owner, repo, asset_id: old.id});
+              }
+              const {data: asset} = await github.rest.repos.uploadReleaseAsset({owner, repo, release_id, name, data});
+              if (asset.state !== 'uploaded' || asset.size !== data.length || (asset.digest && asset.digest !== `sha256:${sha256}`)) {
+                throw new Error(`Upload verification failed for ${name}.`);
+              }
+            }
+            await github.rest.repos.updateRelease({owner, repo, release_id, draft: false, make_latest: 'true'});
+            core.notice(`Published ${process.env.RELEASE_TAG} with the compiled EX5.`);

@@ -1,0 +1,44 @@
+name: Build MT5 indicator
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Windows, X64, popit]
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Locate isolated MetaTrader toolchain
+        id: toolchain
+        run: ./scripts/Resolve-MetaTrader.ps1
+      - name: Compile and verify
+        run: >-
+          ./scripts/Build-Indicator.ps1
+          -MetaEditorPath '${{ steps.toolchain.outputs.metaeditor }}'
+          -IncludeRoot '${{ steps.toolchain.outputs.include_root }}'
+      - name: Retain binary and compilation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: popit-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14

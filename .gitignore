@@ -1,0 +1,5 @@
+# Generated binaries, logs, and build outputs
+*.ex5
+*.log
+artifacts/
+tests/.build/
