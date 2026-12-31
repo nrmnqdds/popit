@@ -2,7 +2,7 @@
 #define POPIT_VERSION_MAJOR "1" // x-release-please-major
 #define POPIT_VERSION_MINOR "0" // x-release-please-minor
 #property version POPIT_VERSION_MAJOR "." POPIT_VERSION_MINOR
-#property description "Popit v1.0.0" // x-release-please-version
+#property description "Popit v1.0.1" // x-release-please-version
 #property description "Account-currency TP/SL estimates for open positions."
 #ifndef POPIT_PANEL_TEST
 #property indicator_chart_window
