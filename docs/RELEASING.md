@@ -50,6 +50,12 @@ from GitHub. Tailscale/SSH is used only for administration. Pull requests from
 forks are excluded from builds on this persistent runner; keep runner access
 limited to trusted code and repository collaborators.
 
+The initial Popit runner was provisioned with `ci/Setup-Runner.ps1`, executed
+elevated on the VM with a short-lived repository registration token supplied in
+`POPIT_RUNNER_TOKEN`. It copies the existing Candlestix runner distribution and
+compiler into Popit's own directories without copying runner credentials or
+working directories. The two repositories use separate services and workspaces.
+
 ## Retry a failed release build
 
 An unsuccessful build leaves the release as a draft. Open **Actions → Release
