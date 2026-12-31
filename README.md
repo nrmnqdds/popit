@@ -31,8 +31,10 @@ AutoTrading and DLL imports are not required. Existing EAs can stay on the chart
 Click **-** in the top-right corner of the panel to hide it. A small **POPIT**
 button remains at the bottom left; click it to reopen the panel with fresh values.
 Each indicator instance has its own toggle. Removing the indicator removes its
-button too. Reinitializing the indicator (for example, changing timeframe or
-inputs) opens the panel again.
+button too. Changing the chart timeframe or symbol preserves the collapsed state.
+Changing indicator inputs or removing and reattaching it opens the panel again.
+The indicator list labels instances `POPIT #1`, `POPIT #2`, etc. so each can be
+removed individually.
 
 ## Panel values
 
@@ -106,6 +108,7 @@ References: [MQL5 program restrictions](https://www.mql5.com/en/docs/runtime/run
 ```powershell
 .\scripts\Build.ps1
 .\scripts\Test-Core.ps1
+.\scripts\Test-Panel.ps1
 ```
 
 The build uses your JustMarkets MetaEditor by default; pass `-MetaEditorPath` for
@@ -114,6 +117,14 @@ errors/warnings, and verifies a newly generated `.ex5`. Core tests use Visual
 Studio C++ to compile the same portable `PopitCore.mqh` used by the indicator.
 They cover price P/L, signed conversion, invalid data, and ratio edge cases;
 they do not exercise broker access or chart rendering.
+
+Panel regression tests launch a fresh portable MT5 copy under ignored
+`artifacts/panel-runtime-*`, without account credentials or live trading. They
+exercise the production panel code, native chart events, real timeframe changes,
+multiple instances, removal, and preservation of unrelated drawings. The test
+adapter sends a custom event into the production click handler. No live terminal
+profiles or installed indicators are changed. Pass `-MetaTraderRoot` to use
+another MT5 installation containing the stock `Bases/Default` and `Profiles`.
 
 Validate in a demo MT5 account before relying on it:
 
@@ -124,7 +135,7 @@ Validate in a demo MT5 account before relying on it:
 5. Modify stops, partially close, change scope/magic filters, and switch timeframes.
 6. Check another account currency and a cross-currency symbol; test hedging/netting where available.
 7. Resize the chart, attach another instance at different offsets, then remove both and check cleanup.
-8. Hide the panel, wait through several refresh intervals, and reopen it. Check that only its POPIT button remains while hidden and that reopening updates values immediately.
+8. Hide the panel, wait through several refresh intervals, and change timeframes several times. Check that only its POPIT button remains visible, then reopen it and check that values update immediately. Repeat with two instances at different offsets, leaving one collapsed and the other expanded; each should retain its own state. Remove and reattach an instance and check that it opens normally.
 
 The `compile-mql5` and `paint-objects` skills from the neighboring `candlestix`
 project guided compilation, stable object names, updates, and redraws.
